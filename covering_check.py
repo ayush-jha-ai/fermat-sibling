@@ -7,7 +7,8 @@ proves every 78557 * 2^n + 1 is composite.
 
 For each prime p, a(x) mod p repeats as x grows, so p only ever divides a(x) for a few
 residue classes of x. This script finds those classes and measures how much of x they
-can cover between them.
+can cover between them. It also proves a lower bound on how many terms are composite,
+and prints the list of primes used so the bound can be checked by hand.
 
 Usage:
     python covering_check.py                    # primes below 200,000
@@ -27,6 +28,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=200_000, help="check primes below this")
     ap.add_argument("--max-modulus", type=int, default=720, help="largest modulus for the exact coverage check")
+    ap.add_argument("--proof-modulus", type=int, default=720_720, help="modulus M for the proven lower bound")
     args = ap.parse_args()
 
     # go through every prime below the limit and keep the ones that divide at least one term
@@ -79,6 +81,43 @@ def main():
                     # x ≡ c (mod period) means the residues c, c + period, c + 2*period, ... below M
                     covered.update(range(c, modulus, period))
         print(f"  M = {modulus:>4}: {len(covered):>4} / {modulus} residues covered")
+
+    # proven_bound counts the share of x that are certainly composite; returns the fraction,
+    # the primes it used, and the x from which the bound holds
+    fraction, used, valid_from = proven_bound(hitters, args.proof_modulus)
+
+    print(f"\nProven lower bound with M = {args.proof_modulus:,}:")
+    print(f"  {len(used)} primes have a period dividing M")
+    print(f"  at least {fraction:.2%} of terms are composite, for every x >= {valid_from}\n")
+    print("Primes used (the certificate for the proof):")
+    for q, start, period, classes in used:
+        rule = ", ".join(f"x ≡ {c} (mod {period})" for c in classes)
+        print(f"  {q}: {rule}  (pattern holds from x = {start})")
+
+
+# prove a lower bound on the share of composite terms using only primes whose period divides M
+# returns (fraction covered, list of primes used, smallest x the bound is guaranteed from)
+def proven_bound(hitters, modulus):
+    # MIN_X = 4 because a(4) is already far bigger than any prime we test,
+    # so from there on "p divides a(x)" really does mean a(x) is composite
+    MIN_X = 4
+
+    # one byte per residue of x mod M: 1 means some prime is known to divide that term
+    covered = bytearray(modulus)
+    used = []
+    for q, start, period, classes, _ in hitters:
+        if classes and modulus % period == 0:
+            used.append((q, start, period, classes))
+            for c in classes:
+                # slice assignment marks residues c, c + period, c + 2*period, ... in one go;
+                # len(range(...)) is how many residues that is
+                covered[c::period] = b"\x01" * len(range(c, modulus, period))
+
+    # each prime's pattern only kicks in from its own start, so the bound holds from the latest one
+    valid_from = max([MIN_X] + [start for _, start, _, _ in used])
+    # .count(1) counts how many residues are marked
+    fraction = covered.count(1) / modulus
+    return fraction, used, valid_from
 
 
 # split n into its prime factors by trial division; returns a dict like {2: 3, 5: 1} for 40
